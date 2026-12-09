@@ -36,16 +36,20 @@ modes:
 
 - `caller_pays`: the caller attaches the deposit to `call`.
 - `subsidized`: attaching is optional. Whatever the caller doesn't attach is
-  paid from the proxy's own balance, up to `max_deposit` per call. Fund the
-  proxy in advance with a plain NEAR transfer.
+  paid from the proxy's own balance, up to `max_deposit` per call and
+  `allowance` in total. Each subsidy is deducted from `allowance`, also when
+  the external call fails. Fund the proxy in advance with a plain NEAR
+  transfer.
 
 Methods:
 
 - `new(dao)`: `dao` becomes super-admin and gets the `DAO` role.
 - `add_permission(account_id, receiver_id, method_name, permission)` (DAO):
   allows `account_id` to call `method_name` on `receiver_id`. `permission` is
-  `{"mode": "caller_pays"}` or `{"mode": "subsidized", "max_deposit": "<yocto>"}`.
-  Calling it again replaces the permission.
+  `{"mode": "caller_pays"}` or
+  `{"mode": "subsidized", "max_deposit": "<yocto>", "allowance": "<yocto>"}`.
+  Calling it again replaces the permission, which is how the DAO tops up an
+  allowance.
 - `remove_permission(account_id, receiver_id, method_name)` and
   `remove_account(account_id)` (DAO): revoke one method or the whole account.
 - `call(receiver_id, method_name, args, deposit?, gas?)` (payable): called by a

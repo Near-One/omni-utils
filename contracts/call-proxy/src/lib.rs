@@ -8,7 +8,7 @@
 //! - `CallerPays`: the caller attaches the deposit to `call`.
 //! - `Subsidized`: attaching is optional; whatever the caller doesn't attach
 //!   is paid from this contract's balance (funded in advance), up to a
-//!   per-method limit.
+//!   per-call limit and a total allowance.
 //!
 //! The `DAO` role manages the whitelist. Each entry allows one account (the
 //! predecessor of `call`) to call one method of one receiver. Anyone can fund
@@ -63,8 +63,12 @@ pub enum MethodPermission {
     /// The caller attaches the whole deposit.
     CallerPays,
     /// The contract pays the part of the deposit the caller doesn't attach,
-    /// at most `max_deposit` per call.
-    Subsidized { max_deposit: NearToken },
+    /// at most `max_deposit` per call and `allowance` in total. Each subsidy
+    /// is deducted from `allowance`, also when the external call fails.
+    Subsidized {
+        max_deposit: NearToken,
+        allowance: NearToken,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -152,8 +156,9 @@ impl CallProxy {
     /// `deposit` is the total deposit forwarded to the receiver and defaults
     /// to the attached deposit. The part that isn't attached is paid by this
     /// contract, which only `Subsidized` methods allow, up to their
-    /// `max_deposit`. If the external call fails, NEAR refunds the whole
-    /// deposit to this contract, including the caller's attached part.
+    /// `max_deposit` and remaining `allowance`. If the external call fails,
+    /// NEAR refunds the whole deposit to this contract, including the
+    /// caller's attached part.
     ///
     /// `gas` is the static gas for the call; all remaining gas is attached on
     /// top of it. The result of the external call is returned to the caller.
@@ -172,31 +177,42 @@ impl CallProxy {
             "Receiver can't be the proxy itself"
         );
         let account_id = env::predecessor_account_id();
-        let permission = self
-            .get_permission(account_id.clone(), receiver_id.clone(), method_name.clone())
-            .unwrap_or_else(|| env::panic_str("Method is not whitelisted for the predecessor"));
-
         let attached = env::attached_deposit();
         let deposit = deposit.unwrap_or(attached);
         let subsidy = deposit
             .checked_sub(attached)
             .unwrap_or_else(|| env::panic_str("Deposit is less than the attached deposit"));
+        // The attached deposit is already part of the balance.
+        let available_balance = self.get_available_balance();
+
+        let permission = self
+            .permissions
+            .get_mut(&account_id)
+            .and_then(|methods| {
+                methods.get_mut(&MethodKey {
+                    receiver_id: receiver_id.clone(),
+                    method_name: method_name.clone(),
+                })
+            })
+            .unwrap_or_else(|| env::panic_str("Method is not whitelisted for the predecessor"));
 
         match permission {
             MethodPermission::CallerPays => require!(
                 subsidy.is_zero(),
                 "Method is not subsidized: attach the whole deposit"
             ),
-            MethodPermission::Subsidized { max_deposit } => {
+            MethodPermission::Subsidized {
+                max_deposit,
+                allowance,
+            } => {
                 require!(
-                    subsidy <= max_deposit,
+                    subsidy <= *max_deposit,
                     "Subsidy exceeds the method's max_deposit"
                 );
-                // The attached deposit is already part of the balance.
-                require!(
-                    deposit <= self.get_available_balance(),
-                    "Not enough available balance"
-                );
+                *allowance = allowance
+                    .checked_sub(subsidy)
+                    .unwrap_or_else(|| env::panic_str("Subsidy exceeds the remaining allowance"));
+                require!(deposit <= available_balance, "Not enough available balance");
             }
         }
 
@@ -228,8 +244,9 @@ impl CallProxy {
         method_name: String,
         permission: MethodPermission,
     ) {
-        // Calls from this contract to itself would act as the proxy and pass
-        // `#[private]` checks.
+        // A call from this contract to itself passes `#[private]` checks, e.g.
+        // near-plugins' `acl_init_super_admin`, which makes any account
+        // super-admin once there are none left.
         require!(
             receiver_id != env::current_account_id(),
             "Receiver can't be the proxy itself"

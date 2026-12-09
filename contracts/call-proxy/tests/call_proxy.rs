@@ -197,8 +197,20 @@ fn caller_pays() -> Value {
     json!({ "mode": "caller_pays" })
 }
 
+/// Subsidized with an allowance large enough to never run out.
 fn subsidized(max_deposit: NearToken) -> Value {
-    json!({ "mode": "subsidized", "max_deposit": max_deposit })
+    subsidized_with_allowance(max_deposit, NearToken::from_near(1_000))
+}
+
+fn subsidized_with_allowance(max_deposit: NearToken, allowance: NearToken) -> Value {
+    json!({ "mode": "subsidized", "max_deposit": max_deposit, "allowance": allowance })
+}
+
+/// Asserts the transaction failed with a panic message containing `msg`.
+fn assert_fails_with(result: &ExecutionFinalResult, msg: &str) {
+    assert!(result.is_failure(), "Expected failure with {msg:?}");
+    let error = format!("{result:?}");
+    assert!(error.contains(msg), "Expected {msg:?} in {error}");
 }
 
 /// Whitelists the receiver's `method` for `account_id`.
@@ -838,11 +850,113 @@ async fn test_dao_withdraws_available_balance() {
 }
 
 #[tokio::test]
+async fn test_subsidy_allowance_is_a_total_limit() {
+    let env = get_env().await;
+    let s = setup(env).await;
+    add_permission(
+        env,
+        &s,
+        &s.caller.0,
+        "record",
+        subsidized_with_allowance(NearToken::from_near(2), NearToken::from_near(3)),
+    )
+    .await;
+
+    let allowance = || async {
+        let permission: Value = view(
+            env,
+            &s.proxy,
+            "get_permission",
+            json!({ "account_id": s.caller.0, "receiver_id": s.receiver, "method_name": "record" }),
+        )
+        .await;
+        permission["allowance"].clone()
+    };
+
+    // 2 NEAR of the 3 NEAR allowance.
+    proxy_call(
+        env,
+        &s,
+        &s.caller,
+        "record",
+        "1",
+        ZERO,
+        Some(NearToken::from_near(2)),
+    )
+    .await
+    .assert_success();
+    assert_eq!(allowance().await, json!(NearToken::from_near(1)));
+
+    // Within max_deposit, but above what's left.
+    let result = proxy_call(
+        env,
+        &s,
+        &s.caller,
+        "record",
+        "2",
+        ZERO,
+        Some(NearToken::from_near(2)),
+    )
+    .await;
+    assert_fails_with(&result, "Subsidy exceeds the remaining allowance");
+    assert_eq!(allowance().await, json!(NearToken::from_near(1)));
+
+    // The rest of the allowance.
+    proxy_call(
+        env,
+        &s,
+        &s.caller,
+        "record",
+        "3",
+        ZERO,
+        Some(NearToken::from_near(1)),
+    )
+    .await
+    .assert_success();
+    assert_eq!(allowance().await, "0");
+
+    // Deposits the caller attaches don't use the allowance.
+    proxy_call(
+        env,
+        &s,
+        &s.caller,
+        "record",
+        "4",
+        NearToken::from_near(1),
+        None,
+    )
+    .await
+    .assert_success();
+
+    // The DAO tops it up by setting the permission again.
+    add_permission(
+        env,
+        &s,
+        &s.caller.0,
+        "record",
+        subsidized_with_allowance(NearToken::from_near(2), NearToken::from_near(2)),
+    )
+    .await;
+    proxy_call(
+        env,
+        &s,
+        &s.caller,
+        "record",
+        "5",
+        ZERO,
+        Some(NearToken::from_near(2)),
+    )
+    .await
+    .assert_success();
+    assert_eq!(allowance().await, "0");
+}
+
+#[tokio::test]
 async fn test_proxy_cannot_whitelist_itself() {
     let env = get_env().await;
     let s = setup(env).await;
 
-    // A self-call would act as the proxy, e.g. pass `#[private]` checks.
+    // A self-call would pass `#[private]` checks, e.g. `acl_init_super_admin`.
     let result = send(
         env,
         &s.dao,
@@ -851,13 +965,23 @@ async fn test_proxy_cannot_whitelist_itself() {
         json!({
             "account_id": s.caller.0,
             "receiver_id": s.proxy,
-            "method_name": "withdraw",
+            "method_name": "acl_init_super_admin",
             "permission": caller_pays(),
         }),
     )
     .await;
-    assert!(result.is_failure(), "Proxy should not whitelist itself");
+    assert_fails_with(&result, "Receiver can't be the proxy itself");
+    let permissions: Value = view(
+        env,
+        &s.proxy,
+        "get_account_permissions",
+        json!({ "account_id": s.caller.0 }),
+    )
+    .await;
+    assert_eq!(permissions, json!([]));
 
+    // `call` rejects the proxy before even looking at the whitelist.
+    let args = Base64VecU8::from(json!({ "account_id": s.caller.0 }).to_string().into_bytes());
     let result = send(
         env,
         &s.caller,
@@ -865,10 +989,10 @@ async fn test_proxy_cannot_whitelist_itself() {
         "call",
         json!({
             "receiver_id": s.proxy,
-            "method_name": "withdraw",
-            "args": Base64VecU8::from(b"{}".to_vec()),
+            "method_name": "acl_init_super_admin",
+            "args": args,
         }),
     )
     .await;
-    assert!(result.is_failure(), "Proxy should not call itself");
+    assert_fails_with(&result, "Receiver can't be the proxy itself");
 }
