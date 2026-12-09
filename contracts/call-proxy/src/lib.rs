@@ -95,6 +95,8 @@ pub enum CallProxyEvent {
         method_name: String,
         attached: NearToken,
         subsidy: NearToken,
+        /// Allowance left after this call; `None` for `CallerPays` methods.
+        remaining_allowance: Option<NearToken>,
     },
     Withdraw {
         receiver_id: AccountId,
@@ -185,36 +187,49 @@ impl CallProxy {
         // The attached deposit is already part of the balance.
         let available_balance = self.get_available_balance();
 
+        let key = MethodKey {
+            receiver_id,
+            method_name,
+        };
         let permission = self
             .permissions
-            .get_mut(&account_id)
-            .and_then(|methods| {
-                methods.get_mut(&MethodKey {
-                    receiver_id: receiver_id.clone(),
-                    method_name: method_name.clone(),
-                })
-            })
+            .get(&account_id)
+            .and_then(|methods| methods.get(&key))
+            .cloned()
             .unwrap_or_else(|| env::panic_str("Method is not whitelisted for the predecessor"));
 
-        match permission {
-            MethodPermission::CallerPays => require!(
-                subsidy.is_zero(),
-                "Method is not subsidized: attach the whole deposit"
-            ),
+        let remaining_allowance = match permission {
+            MethodPermission::CallerPays => {
+                require!(
+                    subsidy.is_zero(),
+                    "Method is not subsidized: attach the whole deposit"
+                );
+                None
+            }
             MethodPermission::Subsidized {
                 max_deposit,
                 allowance,
             } => {
                 require!(
-                    subsidy <= *max_deposit,
+                    subsidy <= max_deposit,
                     "Subsidy exceeds the method's max_deposit"
                 );
-                *allowance = allowance
+                let remaining = allowance
                     .checked_sub(subsidy)
                     .unwrap_or_else(|| env::panic_str("Subsidy exceeds the remaining allowance"));
                 require!(deposit <= available_balance, "Not enough available balance");
+                // Only write the account's permissions back when they change.
+                if !subsidy.is_zero() {
+                    self.set_allowance(&account_id, &key, remaining);
+                }
+                Some(remaining)
             }
-        }
+        };
+
+        let MethodKey {
+            receiver_id,
+            method_name,
+        } = key;
 
         CallProxyEvent::ProxyCall {
             account_id,
@@ -222,6 +237,7 @@ impl CallProxy {
             method_name: method_name.clone(),
             attached,
             subsidy,
+            remaining_allowance,
         }
         .emit();
 
@@ -394,5 +410,17 @@ impl CallProxy {
     pub fn get_available_balance(&self) -> NearToken {
         let storage_cost = env::storage_byte_cost().saturating_mul(env::storage_usage().into());
         env::account_balance().saturating_sub(storage_cost)
+    }
+}
+
+impl CallProxy {
+    fn set_allowance(&mut self, account_id: &AccountId, key: &MethodKey, remaining: NearToken) {
+        if let Some(MethodPermission::Subsidized { allowance, .. }) = self
+            .permissions
+            .get_mut(account_id)
+            .and_then(|methods| methods.get_mut(key))
+        {
+            *allowance = remaining;
+        }
     }
 }

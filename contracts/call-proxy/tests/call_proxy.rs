@@ -206,6 +206,18 @@ fn subsidized_with_allowance(max_deposit: NearToken, allowance: NearToken) -> Va
     json!({ "mode": "subsidized", "max_deposit": max_deposit, "allowance": allowance })
 }
 
+/// Data of the `proxy_call` event logged by the transaction.
+fn proxy_call_event(result: &ExecutionFinalResult) -> Value {
+    result
+        .logs()
+        .into_iter()
+        .filter_map(|log| log.strip_prefix("EVENT_JSON:"))
+        .map(|log| serde_json::from_str::<Value>(log).unwrap())
+        .find(|event| event["event"] == "proxy_call")
+        .expect("proxy_call event should be logged")["data"]
+        .clone()
+}
+
 /// Asserts the transaction failed with a panic message containing `msg`.
 fn assert_fails_with(result: &ExecutionFinalResult, msg: &str) {
     assert!(result.is_failure(), "Expected failure with {msg:?}");
@@ -303,8 +315,11 @@ async fn test_whitelisted_call_is_forwarded() {
     let s = setup(env).await;
     add_permission(env, &s, &s.caller.0, "record", caller_pays()).await;
 
-    let result: String = proxy_call(env, &s, &s.caller, "record", "hello", ZERO, None)
-        .await
+    let outcome = proxy_call(env, &s, &s.caller, "record", "hello", ZERO, None).await;
+    let event = proxy_call_event(&outcome);
+    assert_eq!(event["account_id"], json!(s.caller.0));
+    assert_eq!(event["remaining_allowance"], Value::Null);
+    let result: String = outcome
         .json()
         .expect("Call should succeed and return the receiver's result");
     assert_eq!(result, "hello");
@@ -874,7 +889,7 @@ async fn test_subsidy_allowance_is_a_total_limit() {
     };
 
     // 2 NEAR of the 3 NEAR allowance.
-    proxy_call(
+    let result = proxy_call(
         env,
         &s,
         &s.caller,
@@ -883,8 +898,11 @@ async fn test_subsidy_allowance_is_a_total_limit() {
         ZERO,
         Some(NearToken::from_near(2)),
     )
-    .await
-    .assert_success();
+    .await;
+    let event = proxy_call_event(&result);
+    assert_eq!(event["subsidy"], json!(NearToken::from_near(2)));
+    assert_eq!(event["remaining_allowance"], json!(NearToken::from_near(1)));
+    result.assert_success();
     assert_eq!(allowance().await, json!(NearToken::from_near(1)));
 
     // Within max_deposit, but above what's left.
