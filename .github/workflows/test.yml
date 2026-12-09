@@ -30,9 +30,13 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
+            contracts/call-proxy/target
           key: ${{ runner.os }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-test-
 
       - name: Run tests
         run: cargo test --workspace
+
+      - name: Run call-proxy tests
+        run: cargo test --manifest-path contracts/call-proxy/Cargo.toml

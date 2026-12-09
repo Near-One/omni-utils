@@ -1,0 +1,15 @@
+[package]
+name = "receiver-contract"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone, not a member of the call-proxy workspace it sits in, so it
+# doesn't inherit the dev-only `non-contract-usage` feature.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+near-sdk = "5.28.1"
