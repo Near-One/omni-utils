@@ -45,7 +45,9 @@ jobs:
           mkdir -p res
           rustup target add wasm32-unknown-unknown
           cargo near build reproducible-wasm --manifest-path ./contracts/call-proxy/Cargo.toml
-          cp target/near/call_proxy/call_proxy.wasm res/call_proxy_release.wasm
+          WASM=$(find contracts/call-proxy/target/near -name call_proxy.wasm | head -n 1)
+          test -n "${WASM}"
+          cp "${WASM}" res/call_proxy_release.wasm
         timeout-minutes: 60
 
       - name: Compute checksums

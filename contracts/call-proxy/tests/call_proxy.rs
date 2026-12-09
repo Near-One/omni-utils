@@ -16,7 +16,7 @@ fn build_wasm(path: &str, target_dir: &str) -> Vec<u8> {
         .canonicalize()
         .expect("canonicalize manifest dir");
     let manifest_path = manifest_dir.join(path);
-    let sub_target = manifest_dir.join(format!("../../target/{target_dir}"));
+    let sub_target = manifest_dir.join(format!("target/{target_dir}"));
 
     let artifact = cargo_near_build::build(cargo_near_build::BuildOpts {
         manifest_path: Some(
