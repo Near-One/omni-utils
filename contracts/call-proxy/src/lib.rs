@@ -65,6 +65,23 @@ pub enum MethodPermission {
     /// The contract pays the part of the deposit the caller doesn't attach,
     /// at most `max_deposit` per call and `allowance` in total. Each subsidy
     /// is deducted from `allowance`, also when the external call fails.
+    ///
+    /// Example `add_permission` args allowing `alice.near` to call
+    /// `storage_deposit` on `token.near` with at most 0.1 NEAR per call and
+    /// 1 NEAR in total (amounts in yoctoNEAR):
+    ///
+    /// ```json
+    /// {
+    ///   "account_id": "alice.near",
+    ///   "receiver_id": "token.near",
+    ///   "method_name": "storage_deposit",
+    ///   "permission": {
+    ///     "mode": "subsidized",
+    ///     "max_deposit": "100000000000000000000000",
+    ///     "allowance": "1000000000000000000000000"
+    ///   }
+    /// }
+    /// ```
     Subsidized {
         max_deposit: NearToken,
         allowance: NearToken,
