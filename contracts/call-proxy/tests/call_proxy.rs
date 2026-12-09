@@ -543,7 +543,7 @@ async fn test_failed_subsidized_call_refunds_proxy() {
 }
 
 #[tokio::test]
-async fn test_failed_call_refunds_attached_deposit_to_caller() {
+async fn test_failed_call_refunds_whole_deposit_to_proxy() {
     let env = get_env().await;
     let s = setup(env).await;
     add_permission(
@@ -555,8 +555,8 @@ async fn test_failed_call_refunds_attached_deposit_to_caller() {
     )
     .await;
 
-    // The caller attaches 3 NEAR, the proxy adds 2 NEAR. Both get their part
-    // back.
+    // The caller attaches 3 NEAR, the proxy adds 2 NEAR. The whole 5 NEAR is
+    // refunded to the proxy, so the caller's 3 NEAR stays there.
     let caller_before = balance(env, &s.caller.0).await;
     let proxy_before = balance(env, &s.proxy).await;
     let result = proxy_call(
@@ -574,10 +574,15 @@ async fn test_failed_call_refunds_attached_deposit_to_caller() {
     assert_spent(
         caller_before,
         balance(env, &s.caller.0).await,
-        ZERO,
+        NearToken::from_near(3),
         "Caller",
     );
-    assert_spent(proxy_before, balance(env, &s.proxy).await, ZERO, "Proxy");
+    let proxy_gained = balance(env, &s.proxy).await.as_yoctonear() - proxy_before.as_yoctonear();
+    assert!(
+        proxy_gained.abs_diff(NearToken::from_near(3).as_yoctonear())
+            < NearToken::from_millinear(10).as_yoctonear(),
+        "Proxy should keep the caller's 3 NEAR, gained {proxy_gained} yocto"
+    );
 }
 
 #[tokio::test]
@@ -837,7 +842,7 @@ async fn test_proxy_cannot_whitelist_itself() {
     let env = get_env().await;
     let s = setup(env).await;
 
-    // A self-call would pass the `#[private]` check of `resolve_call`.
+    // A self-call would act as the proxy, e.g. pass `#[private]` checks.
     let result = send(
         env,
         &s.dao,
@@ -846,7 +851,7 @@ async fn test_proxy_cannot_whitelist_itself() {
         json!({
             "account_id": s.caller.0,
             "receiver_id": s.proxy,
-            "method_name": "resolve_call",
+            "method_name": "withdraw",
             "permission": caller_pays(),
         }),
     )
@@ -860,7 +865,7 @@ async fn test_proxy_cannot_whitelist_itself() {
         "call",
         json!({
             "receiver_id": s.proxy,
-            "method_name": "resolve_call",
+            "method_name": "withdraw",
             "args": Base64VecU8::from(b"{}".to_vec()),
         }),
     )

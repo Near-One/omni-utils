@@ -30,8 +30,6 @@ use near_sdk::{
 };
 
 const DEFAULT_PAGE_LIMIT: u32 = 100;
-const RESOLVE_CALL_GAS: Gas = Gas::from_tgas(20);
-const FAIL_CALL_GAS: Gas = Gas::from_tgas(5);
 
 #[derive(AccessControlRole, Copy, Clone)]
 #[near(serializers = [json])]
@@ -154,8 +152,8 @@ impl CallProxy {
     /// `deposit` is the total deposit forwarded to the receiver and defaults
     /// to the attached deposit. The part that isn't attached is paid by this
     /// contract, which only `Subsidized` methods allow, up to their
-    /// `max_deposit`. If the external call fails, the attached deposit is
-    /// refunded to the caller and the subsidy stays with this contract.
+    /// `max_deposit`. If the external call fails, NEAR refunds the whole
+    /// deposit to this contract, including the caller's attached part.
     ///
     /// `gas` is the static gas for the call; all remaining gas is attached on
     /// top of it. The result of the external call is returned to the caller.
@@ -203,7 +201,7 @@ impl CallProxy {
         }
 
         CallProxyEvent::ProxyCall {
-            account_id: account_id.clone(),
+            account_id,
             receiver_id: receiver_id.clone(),
             method_name: method_name.clone(),
             attached,
@@ -211,56 +209,13 @@ impl CallProxy {
         }
         .emit();
 
-        let external_call = Promise::new(receiver_id).function_call_weight(
+        Promise::new(receiver_id).function_call_weight(
             method_name,
             args,
             deposit,
             gas.unwrap_or(Gas::from_gas(0)),
             GasWeight(1),
-        );
-
-        if attached.is_zero() {
-            return external_call;
-        }
-
-        // A failed call refunds the deposit to this contract, so the caller's
-        // part has to be sent back.
-        external_call.then(
-            Self::ext(env::current_account_id())
-                .with_static_gas(RESOLVE_CALL_GAS)
-                .with_unused_gas_weight(0)
-                .resolve_call(account_id, attached),
         )
-    }
-
-    /// Returns the result of the external call, or refunds `attached` to
-    /// `account_id` and fails if the call failed.
-    ///
-    /// The refund is paid from this contract's balance, which is topped up by
-    /// the failed call's own refund. If that refund hasn't arrived yet and the
-    /// balance is too low, the transfer fails and the DAO has to `withdraw`
-    /// the attached deposit to the caller manually.
-    #[private]
-    pub fn resolve_call(&mut self, account_id: AccountId, attached: NearToken) {
-        match env::promise_result_checked(0, usize::MAX) {
-            Ok(result) => env::value_return(&result),
-            Err(_) => Promise::new(account_id)
-                .transfer(attached)
-                .then(
-                    Self::ext(env::current_account_id())
-                        .with_static_gas(FAIL_CALL_GAS)
-                        .with_unused_gas_weight(0)
-                        .fail_call(),
-                )
-                .as_return()
-                .detach(),
-        }
-    }
-
-    /// Fails the transaction after the refund in `resolve_call` went through.
-    #[private]
-    pub fn fail_call(&self) {
-        env::panic_str("External call failed, attached deposit refunded");
     }
 
     /// Allows `account_id` to call `method_name` on `receiver_id`, or updates
@@ -273,7 +228,8 @@ impl CallProxy {
         method_name: String,
         permission: MethodPermission,
     ) {
-        // Calls from this contract to itself would pass `#[private]` checks.
+        // Calls from this contract to itself would act as the proxy and pass
+        // `#[private]` checks.
         require!(
             receiver_id != env::current_account_id(),
             "Receiver can't be the proxy itself"

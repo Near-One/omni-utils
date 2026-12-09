@@ -52,8 +52,8 @@ Methods:
   whitelisted account. `args` are base64-encoded. `deposit` is the total
   forwarded to the receiver and defaults to the attached deposit; the proxy
   pays `deposit - attached`. The external call is made from the proxy's
-  account and its result is returned. If it fails, the caller's attached
-  deposit is refunded to the caller and the subsidy stays with the proxy.
+  account and its result is returned. If it fails, NEAR refunds the whole
+  deposit to the proxy, including the caller's attached part.
 - `withdraw(receiver_id, amount)` (DAO): sends out available balance.
 - Views: `get_permission`, `get_account_permissions`, `get_accounts`,
   `get_available_balance`.
