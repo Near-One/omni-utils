@@ -5,7 +5,7 @@ use near_api::{Account, AccountId, Contract, NearToken, NetworkConfig, Signer, T
 use near_sandbox::Sandbox;
 use near_sandbox::config::{DEFAULT_GENESIS_ACCOUNT, DEFAULT_GENESIS_ACCOUNT_PRIVATE_KEY};
 use near_sdk::json_types::Base64VecU8;
-use serde_json::{Value, json};
+use near_sdk::serde_json::{self, Value, json};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};

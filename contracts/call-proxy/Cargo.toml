@@ -32,8 +32,7 @@ near-plugins = "0.5.2"
 # Host builds of near-sdk need `non-contract-usage`. Dev-dependency features
 # don't reach the wasm build.
 near-sdk = { version = "5.28.1", features = ["non-contract-usage"] }
-near-sandbox = { version = "0.3.11", features = ["generate", "singleton_cleanup"] }
+near-sandbox = { version = "0.3.11", features = ["singleton_cleanup"] }
 near-api = "0.8.6"
 cargo-near-build = { version = "0.11.3", features = ["build_internal"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
