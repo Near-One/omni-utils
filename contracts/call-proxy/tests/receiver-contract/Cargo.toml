@@ -1,0 +1,15 @@
+[package]
+name = "receiver-contract"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: it sits inside the `call-proxy` member, so `exclude` in the root
+# manifest does not apply, and it must not inherit `non-contract-usage`.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+near-sdk = "5.28.1"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["omni-utils", "omni-utils-derive"]
+members = ["omni-utils", "omni-utils-derive", "contracts/call-proxy"]
 # Test contracts are excluded from the workspace because they target wasm32 and
 # must NOT inherit the `non-contract-usage` near-sdk feature.
 exclude = ["tests/test-contract", "tests/test-contract-custom"]
@@ -17,5 +17,6 @@ serde_json = "1"
 proc-macro2 = "1"
 syn = { version = "2", features = ["full"] }
 near-sdk = { version = ">=5.28.1", features = ["non-contract-usage"] }
+near-plugins = "0.5.2"
 omni-utils = { path = "omni-utils" }
 omni-utils-derive = { path = "omni-utils-derive" }
